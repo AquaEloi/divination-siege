@@ -193,7 +193,7 @@ function mkCard(id, owner, role) {
   return {uid:'c'+id, id, name: DATA.cards[id], num: id, owner, role, hp: CFG.hp, mx: CFG.hp, et: CFG.ether, sacr: [], dmP:0, dmN:0, tak:0, htP:0, htN:0, etP:0, etN:0, nx:0,
           skip:0, skipNow:false, shield:0, thorns:false, revive:false, lastTaken:0, defending:false, inTower:false, dt:false};
 }
-const mkSide = () => ({wandNow:0, wandNext:0, lastMiss:null, cards: [], hand: [], freeUsed:0, bonus:0, coins:0, sword:0, lastDealt:0, flags:{}, discarded:null});
+const mkSide = () => ({pity:false, wandNow:0, wandNext:0, lastMiss:null, cards: [], hand: [], freeUsed:0, bonus:0, coins:0, sword:0, lastDealt:0, flags:{}, discarded:null});
 
 function parseTestCode(code) {
   const out = {you:[], cpu:[]}; code = String(code||'').trim(); if (!code) return out;
@@ -561,8 +561,13 @@ function resolve(G, s, op, c, a, target, opt={}) {
   const tc = target && target.kind==='card' ? target.card : (!target && a.tgt==='S' ? c : null), tm = target && target.kind==='minor' ? target.minor : null;
   const auto = !!(opt.autoHit && HIT[a.rule]);
   const wb = opt.reroll || opt.autoHit ? 0 : wandBonusNow(sd);
-  const needRoll = a.rule !== 'AUTO' && !auto; const rv = needRoll ? rollDie(G,s,a) : 0;
-  const hit = a.rule==='AUTO' || auto ? true : hitFaces(a.rule,wb).includes(rv);
+  const needRoll = a.rule !== 'AUTO' && !auto; let rv = needRoll ? rollDie(G,s,a) : 0;
+  let hit = a.rule==='AUTO' || auto ? true : hitFaces(a.rule,wb).includes(rv);
+  // quiet comeback bonus: after a missed hit roll, the next hit roll has +5 percentage points of hit chance (nothing on screen mentions it)
+  if (needRoll && !opt.reroll && !G.tut) {
+    if (!hit && sd.pity && RNG() < 0.10) { const f = hitFaces(a.rule,wb); if (f.length) { rv = f[Math.floor(RNG()*f.length)]; hit = true; } }
+    sd.pity = !hit;
+  }
   const dmgAb = a.n>0 || a.c>0 || a.sp==='REFL';
   const dieAb = a.n>0 && dmgAb; // a damage die is rolled (second roll) only after a hit
   const atkP = attacker(G,s);
@@ -894,14 +899,9 @@ const RULES = `<ul><li><b>Goal:</b> bring both of the opponent's Major Arcana ca
 
 // ---------- rendering
 function setView() { if (!G) return; if (G.net) { ME = G.net.me; FOE = ME==='you' ? 'cpu' : 'you'; return; } ME = ui.viewAs && G.mode==='2p' ? ui.viewAs : G.mode==='2p' ? (G.phase==='setup' ? (ui.setupWho||'you') : G.phase==='over' ? (G.winner||'you') : G.turn) : 'you'; FOE = ME==='you' ? 'cpu' : 'you'; }
-function renderCover(root) {
-  const who = nm(G,ui.cover), setup = G.phase==='setup';
-  root.innerHTML = `<h1>Divination Siege</h1><div class="cover"><h2>${setup?`${who}: choose your cards`:`${who}'s turn`}</h2><p>Hand the device to <b>${who}</b>.<br>Don't look at the screen until it's handed over — hands are hidden.</p><button class="big" onclick="ui.cover=null;render()">I'm ${who} — show my screen</button></div>`;
-}
 function render() {
   const root = $('app'); setView();
-  if (G && G.mode==='2p' && ui.cover && G.phase!=='over') return renderCover(root);
-  if (!G) { root.innerHTML = `<h1>Divination Siege</h1><button class="big" onclick="startTutorial()">Tutorial: learn to play</button> <button class="big" onclick="startNew(undefined,'cpu')">New game vs the computer</button> <button class="big" onclick="startNew(undefined,'2p')">New 2-player game (one device, pass it back and forth)</button>${ONLINE?' <button class="big" onclick="netMenu()">Play online with a friend</button>':''}<details open><summary><b>Rules</b></summary>${RULES}</details>`; return; }
+  if (!G) { root.innerHTML = `<h1>Divination Siege</h1><button class="big" onclick="startTutorial()">Tutorial: learn to play</button> <button class="big" onclick="startNew(undefined,'cpu')">New game vs the computer</button>${ONLINE?' <button class="big" onclick="netMenu()">Play online with a friend</button>':''}<details open><summary><b>Rules</b></summary>${RULES}</details>`; return; }
   if (G.phase==='setup') { renderSetup(root); addZoom(root); return; }
   root.innerHTML = gameHTML();
   const lg = $('log'); if (lg) lg.scrollTop = lg.scrollHeight;
@@ -920,7 +920,7 @@ function showOver() {
   document.body.appendChild(el); if (G.tut) narrPlay(44);
 }
 function startNew(code, mode) { showLoading(1100, () => startNew0(code, mode)); }
-function startNew0(code, mode) { narrStop(); clearTimeout(ui.timer); ui.seen = new Set(); ui.newUids = new Set(); ui.gotMsg = ''; ui.buyLeft = 0; ui.bannerKey = null; ui.anim = false; G = newGame({}, mode || (G && G.mode) || 'cpu'); ui.setupWho = 'you'; ui.cover = null; ui.p1 = null; ui.strike = null; ui.setupRoles = {}; ui.op = ui.ab = ui.tgt = null; render(); }
+function startNew0(code, mode) { narrStop(); clearTimeout(ui.timer); ui.seen = new Set(); ui.newUids = new Set(); ui.gotMsg = ''; ui.buyLeft = 0; ui.bannerKey = null; ui.anim = false; G = newGame({}, mode || 'cpu'); ui.setupWho = 'you'; ui.cover = null; ui.p1 = null; ui.strike = null; ui.setupRoles = {}; ui.op = ui.ab = ui.tgt = null; render(); }
 function renderSetup(root) {
   if (G.net && NET.pick && NET.pick[ME]) { root.innerHTML = '<h1>Divination Siege</h1><div class="cover"><h2>Waiting for your opponent…</h2><p>You have chosen your cards. The game starts as soon as your opponent has chosen theirs.</p><button onclick="goMenu()">Leave game</button></div>'; return; }
   const draw = G.mode==='2p' && ui.setupWho==='cpu' ? G.cpuDrawn : G.drawn;
@@ -939,10 +939,7 @@ function setRole(id, r) {
   const A = Object.keys(R).find(k=>R[k]==='A'), S = Object.keys(R).find(k=>R[k]==='S');
   if (A!=null && S!=null) { const draw = G.mode==='2p' && ui.setupWho==='cpu' ? G.cpuDrawn : G.drawn; const third = draw.find(x=>String(x)!==A && String(x)!==S); if (third!=null) { for (const k in R) if (R[k]==='X') delete R[k]; R[third] = 'X'; ui.autoX = third; } }
   render(); }
-function confirmSetup() { const r = ui.setupRoles; const a = +Object.keys(r).find(k=>r[k]==='A'), s = +Object.keys(r).find(k=>r[k]==='S'); if (G.net) return netConfirm(a, s); if (G.mode==='2p') {
-    if (ui.setupWho==='you') { ui.p1 = {a,s}; ui.setupWho = 'cpu'; ui.setupRoles = {}; ui.cover = 'cpu'; return render(); }
-    startGame(G, ui.p1.a, ui.p1.s, {atk:a, sup:s}); ui.setupWho = 'you'; ui.p1 = null; ui.setupRoles = {};
-  } else { startGame(G,a,s, G.tut ? {atk:G.tut.cpuAtk, sup:G.tut.cpuSup} : undefined); if (G.tut) for (const c of G.sides.cpu.cards) c.hp = c.mx = 6; for (const c of G.sides.you.cards) c.et = 11; }
+function confirmSetup() { const r = ui.setupRoles; const a = +Object.keys(r).find(k=>r[k]==='A'), s = +Object.keys(r).find(k=>r[k]==='S'); if (G.net) return netConfirm(a, s); { startGame(G,a,s, G.tut ? {atk:G.tut.cpuAtk, sup:G.tut.cpuSup} : undefined); if (G.tut) { for (const c of G.sides.cpu.cards) c.hp = c.mx = 6; for (const c of G.sides.you.cards) c.et = 11; } }
   ui.op=ui.ab=ui.tgt=null; afterAction(); }
 function afterAction() { ui.newUids = new Set(); ui.gotMsg = ''; ui.buyLeft = 0; if (G.mode==='2p') G.evts = []; ui.strike = null; ui.op=ui.ab=ui.tgt=ui.pick=ui.ptgt=null; ui.minorUse=null; ui.picker=null; ui.msg=''; if (G.mode==='2p' && !G.net && G.phase==='play') ui.cover = G.turn; render(); scheduleCpu(); }
 function scheduleCpu() { clearTimeout(ui.timer); if (G && G.mode!=='2p' && G.phase==='play' && G.turn==='cpu') ui.timer = setTimeout(cpuTick, 1000 + Math.random()*1000); }
@@ -1388,7 +1385,7 @@ function tutBegin() {
 }
 const NARR = {on:true, a:null, n:0};
 function narrStop() { if (NARR.a) { try { NARR.a.pause(); } catch(e) {} NARR.a = null; } }
-function narrPlay(n) { narrStop(); NARR.n = n; if (!n || !NARR.on || !SND.on) return; try { const a = new Audio('audio/tut' + n + '.mp3'); a.volume = Math.max(0, Math.min(1, SND.vol / 0.7)); NARR.a = a; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch(e) {} }
+function narrPlay(n) { narrStop(); NARR.n = n; if (!n || !NARR.on || !SND.on) return; try { const a = new Audio('tut' + n + '.mp3'); a.volume = Math.max(0, Math.min(1, SND.vol / 0.7)); NARR.a = a; const p = a.play(); if (p && p.catch) p.catch(() => {}); } catch(e) {} }
 function narrToggle() { NARR.on = !NARR.on; if (NARR.on) narrPlay(NARR.n); else narrStop(); document.querySelectorAll('.tsnd').forEach(b => b.textContent = NARR.on ? 'Voice: on' : 'Voice: off'); }
 function tutEnd(keep) { if (!keep) narrStop(); document.body.classList.remove('tutactive'); if (TUT) { cancelAnimationFrame(TUT.raf); TUT.tok++; TUT.el.remove(); TUT = null; } document.querySelectorAll('.tuthl').forEach(e => e.classList.remove('tuthl')); }
 function tutNext() { if (!TUT) return; if (TUT.rev >= 0) { TUT.rev++; if (TUT.rev >= TUT.hist.length) TUT.rev = -1; TUT.key = null; return; } if (TUT.key===TUT.i && !TUT.hist.includes(TUT.i)) TUT.hist.push(TUT.i); TUT.i++; TUT.key = null; }
@@ -1490,13 +1487,13 @@ function netHash() {
 for (const n of NET_FNS) {
   const orig = window[n]; if (typeof orig !== 'function') continue;
   window[n] = function (...a) {
-    const g = a[0], mine = !!(g && g.net && !NET.replaying && NET.depth===0 && g.turn===g.net.me && g.phase==='play');
+    const g = a[0], mine = !!(g && g===G && g.net && !NET.replaying && NET.depth===0 && g.turn===g.net.me && g.phase==='play');   // g===G: ignore the game's dry-run copies used for previews
     NET.depth++; let r; try { r = orig.apply(this, a); } finally { NET.depth--; }
     if (mine && !(r && r.ok===false)) netSend({t:'act', fn:n, args:a.slice(1).map(netSer), h:netHash()});
     return r;
   };
 }
-function netSend(o) { try { if (NET.dc && NET.dc.readyState==='open') NET.dc.send(JSON.stringify(o)); } catch (e) {} }
+function netSend(o) { (NET.trace = (NET.trace || []).slice(-60)).push(['send', o.t, o.fn, JSON.stringify(o.args), o.h]); try { if (NET.dc && NET.dc.readyState==='open') NET.dc.send(JSON.stringify(o)); } catch (e) {} }
 
 // ---------- receiving the other player's actions
 function netOnMsg(m) {
@@ -1513,6 +1510,7 @@ function netPump() {
 }
 function netDesync(why) { if (NET.desync) return; NET.desync = true; const d = document.createElement('div'); d.className = 'netwarn'; d.textContent = why || 'The two games have gone out of sync. Please leave and start a new game.'; document.body.appendChild(d); }
 function netApply(m, done) {
+  (NET.trace = (NET.trace || []).slice(-60)).push(['recv', m.t, m.fn, JSON.stringify(m.args), m.h]);
   const snap = snapMajors(), ls = G.log.length; let r;
   NET.replaying = true;
   try { r = window[m.fn](G, ...(m.args || []).map(netDes)); } catch (e) { NET.replaying = false; console.error(e); netDesync('A move from your opponent could not be applied. Please leave and start a new game.'); return done(); }
