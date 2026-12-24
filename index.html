@@ -317,7 +317,7 @@ const isCreature = m => m.type >= 9, isPage = m => m.type >= 5 && m.type <= 8;
 
 function buildDeck() {
   const d = []; let uid = 1;
-  const mk = (name, type, val) => d.push({uid: uid++, name, type, val, hp: type===9?CFG.knightHP:type===10?CFG.queenHP:type===11?CFG.kingHP:0, fill:null, availRound:0});
+  const mk = (name, type, val) => { const hp = type===9?CFG.knightHP:type===10?CFG.queenHP:type===11?CFG.kingHP:0; d.push({uid: uid++, name, type, val, hp, v0:val, hp0:hp, fill:null, availRound:0}); }
   for (const [s,t] of SUITS) for (let v=1; v<=10; v++) mk(`${v===1?'Ace':v} of ${s}`, t, v);
   for (const [n,t] of [['Page of Coins',5],['Page of Cups',6],['Page of Wands',7],['Page of Swords',8]]) mk(n, t, 1);
   for (const [s] of SUITS) mk(`Knight of ${s}`, 9, 6);
@@ -330,7 +330,7 @@ function mkCard(id, owner, role) {
   return {uid:'c'+id, id, name: DATA.cards[id], num: id, owner, role, hp: CFG.hp, mx: CFG.hp, et: CFG.ether, sacr: [], dmP:0, dmN:0, tak:0, htP:0, htN:0, etP:0, etN:0, nx:0,
           skip:0, skipNow:false, shield:0, thorns:false, revive:false, lastTaken:0, defending:false, inTower:false, dt:false};
 }
-const mkSide = () => ({pity:false, wandNow:0, wandNext:0, lastMiss:null, cards: [], hand: [], freeUsed:0, bonus:0, coins:0, sword:0, lastDealt:0, flags:{}, discarded:null});
+const mkSide = () => ({pity:0, wandNow:0, wandNext:0, lastMiss:null, cards: [], hand: [], freeUsed:0, bonus:0, coins:0, sword:0, lastDealt:0, flags:{}, discarded:null});
 
 function parseTestCode(code) {
   const out = {you:[], cpu:[]}; code = String(code||'').trim(); if (!code) return out;
@@ -413,7 +413,8 @@ function checkDeath(G, c) {
   if (!G.soulAsk && !G.tut && c.role==='A' && isHuman(G,c.owner)) { const dv = soulDevil(G,c.owner); if (dv && dv!==c) { c.hp = 0; G.soulAsk = {side:c.owner, uid:c.uid, devil:dv.uid}; say(G,c.owner,`${c.name} is about to fall. ${dv.name} can bargain: Sell Your Soul?`,'sys'); return; } }
   finishDeath(G, c);
 }
-function soulChoice(G, yes) {
+function soulChoice(G, yes) { const r = soulChoice0(G, yes); if (r && r.ok && G.phase==='play') autoSkip(G); return r; }
+function soulChoice0(G, yes) {
   const q = G.soulAsk; if (!q) return {ok:false,msg:'Nothing to decide.'};
   const own = cardsOf(G,q.side), c = own.find(x => x.uid===q.uid), dv = own.find(x => x.uid===q.devil), a = soulAb();
   G.soulAsk = null; if (!c) return {ok:false,msg:'Nothing to decide.'};
@@ -468,6 +469,7 @@ function beginTurn(G) {
     c.skipNow = c.skip > 0; if (c.skip>0) { c.skip--; say(G,s,`${c.name} cannot act this turn.`,'bad'); }
   }
   if (G.phase==='over') return;
+  if (autoSkip(G)) return;
   const pc = sd.hand.filter(m => m.type===5 && m.availRound<=G.round).length;
   if (pc) { ev(G,s,'pcoin',{n:pc}); sd.bonus += pc; say(G,s,`Page of Coins: +${pc} bonus card pull.`,'good'); }
   G.pending = null;
@@ -496,14 +498,35 @@ function endTurn(G, strikeTarget) {
     }
   }
   if (G.phase==='over') return;
-  G.orderIdx++; if (G.orderIdx >= 2) { G.orderIdx = 0; G.round++; G.lastEvents = []; }
-  beginTurn(G);
+  passTurn(G);
+}
+function passTurn(G) { G.orderIdx++; if (G.orderIdx >= 2) { G.orderIdx = 0; G.round++; G.lastEvents = []; } beginTurn(G); }
+// a skipped attacker skips the whole turn: nothing can be used and Kings/Queens do not strike
+function autoSkip(G) {
+  if (G.phase!=='play' || G.soulAsk) return false;
+  const s = curSide(G), at = attacker(G,s); if (!at || !at.skipNow) return false;
+  say(G,s,`TURN SKIPPED: ${at.name} cannot act, so ${G.mode==='2p' ? nm(G,s)+"'s" : s==='you'?'your':"the computer's"} whole turn is skipped.`,'bad');
+  for (const c of cardsOf(G,s)) c.skipNow = false;
+  passTurn(G); return true;
 }
 
 // ---- minor arcana
 const ev = (G, s, kind, data) => { (G.evts = G.evts || []).push(Object.assign({side:s, kind}, data||{})); };
+// cards nobody holds (used, discarded, destroyed, sacrificed) go back into the deck, shuffled, as fresh cards
+const heldCount = G => G.sides.you.hand.length + G.sides.cpu.hand.length;
+const deckAvail = G => G.deck.length - heldCount(G);
+function reshuffleDeck(G) {
+  const held = new Set(G.sides.you.hand.concat(G.sides.cpu.hand).map(m => m.uid));
+  const keep = G.deck.filter(m => held.has(m.uid)), back = G.deck.filter(m => !held.has(m.uid));
+  if (!back.length) return false;
+  for (const m of back) { m.val = m.v0 !== undefined ? m.v0 : m.val; m.hp = m.hp0 !== undefined ? m.hp0 : m.hp; m.fill = null; m.availRound = 0; }
+  for (let i=back.length-1; i>0; i--) { const j = Math.floor(RNG()*(i+1)); [back[i],back[j]] = [back[j],back[i]]; }
+  G.deck = keep.concat(back); G.deckPos = keep.length;
+  say(G,'sys',`The minor deck is empty: ${back.length} unused cards are shuffled back in.`,'sys');
+  return true;
+}
 function drawMinor(G, s, how) {
-  if (G.deckPos >= G.deck.length) return {ok:false, msg:'The minor deck is empty.'};
+  if (G.deckPos >= G.deck.length && !reshuffleDeck(G)) return {ok:false, msg:'The minor deck is empty.'};
   const m = G.deck[G.deckPos++]; m.availRound = (isPage(m) || how==='bonus' || m.type===1) ? G.round : G.round+1; m.fill = null;
   G.sides[s].hand.push(m);
   if (m.type===4 || m.type===6) { if (isHuman(G,s)) G.pending = m; else m.fill = aiFill(G,s); }
@@ -629,7 +652,7 @@ function abilityBlock(G, c, a) {
   if (a.role==='S' && !attacker(G,c.owner) && a.sp!=='REVIVE') return 'Your attacker is down: only Sell Your Soul can be used now.';
   if (a.sp==='DOUBLE' && !doubleOptions(G,c.owner).length) return 'You have no Swords, Wands, Pentacles or Cups to double.';
   if (a.cost > c.et) return `Needs ${a.cost} ether (has ${c.et}).`;
-  if (a.sp==='STEPIN') { const at = attacker(G,c.owner); if (!at || !at.skipNow) return 'Only usable when your attacker is skipped this turn.'; if (G.sides[c.owner].flags.stepIn) return 'Strength is already standing in.'; if (G.sides[c.owner].flags.stepTried) return 'Already tried this turn.'; }
+  if (a.sp==='STEPIN') { const at = attacker(G,c.owner); return 'Not usable: a skipped attacker skips the whole turn.'; if (G.sides[c.owner].flags.stepIn) return 'Strength is already standing in.'; if (G.sides[c.owner].flags.stepTried) return 'Already tried this turn.'; }
   if (a.sp==='DEFENSE') { if (c.defending) return 'Defense is already active.'; if (attacker(G,c.owner)===c) return 'The Tower needs another card to protect.'; }
   if (a.sp==='DTOUCH' && c.dt) return 'Already active.';
   if (c.defending && a.role==='S' && a.sp!=='DEFENSE') return 'The Tower is defending: its other support abilities are locked.';
@@ -724,10 +747,10 @@ function resolve(G, s, op, c, a, target, opt={}) {
   const wb = opt.reroll || opt.autoHit ? 0 : wandBonusNow(sd);
   const needRoll = a.rule !== 'AUTO' && !auto; let rv = needRoll ? rollDie(G,s,a) : 0;
   let hit = a.rule==='AUTO' || auto ? true : hitFaces(a.rule,wb).includes(rv);
-  // quiet comeback bonus: after a missed hit roll, the next hit roll has +5 percentage points of hit chance (nothing on screen mentions it)
+  // quiet comeback bonus: every missed hit roll in a row adds +5 percentage points to the next hit roll's chance; a hit resets it (nothing on screen mentions it)
   if (needRoll && !opt.reroll && !G.tut) {
-    if (!hit && sd.pity && RNG() < 0.10) { const f = hitFaces(a.rule,wb); if (f.length) { rv = f[Math.floor(RNG()*f.length)]; hit = true; } }
-    sd.pity = !hit;
+    if (!hit && sd.pity>0) { const f = hitFaces(a.rule,wb), missP = 1 - f.length/6; if (f.length && RNG() < Math.min(1, 0.05*sd.pity/missP)) { rv = f[Math.floor(RNG()*f.length)]; hit = true; } }   // +5 points for every miss in a row
+    sd.pity = hit ? 0 : sd.pity + 1;
   }
   const dmgAb = a.n>0 || a.c>0 || a.sp==='REFL';
   const dieAb = a.n>0 && dmgAb; // a damage die is rolled (second roll) only after a hit
@@ -1224,7 +1247,7 @@ function turnPanel() {
   h += `<h3>1. Minor arcana actions (optional, as many as you like)</h3><div class="btns">
    <span id="tut_free">${btn(`Free pull (${CFG.freePulls-me.freeUsed} left)`, `pull('free')`, me.freeUsed>=CFG.freePulls)}</span>
    ${btn(`Bonus pull (${me.bonus})`, `pull('bonus')`, me.bonus<=0)}
-   ${(() => { const mx = Math.max(0, Math.min(me.coins, G.deck.length-G.deckPos)); ui.buyN = Math.max(1, Math.min(ui.buyN||1, mx||1)); return `<span class="buyrow">Buy <input type="number" min="1" max="${mx}" value="${ui.buyN}" style="width:50px" ${mx<=0?'disabled':''} oninput="ui.buyN=+this.value"> card(s) with coins (${me.coins}) <button ${mx<=0?'disabled':''} onclick="buyMany()">Buy</button></span>`; })()}
+   ${(() => { const mx = Math.max(0, Math.min(me.coins, deckAvail(G))); ui.buyN = Math.max(1, Math.min(ui.buyN||1, mx||1)); return `<span class="buyrow">Buy <input type="number" min="1" max="${mx}" value="${ui.buyN}" style="width:50px" ${mx<=0?'disabled':''} oninput="ui.buyN=+this.value"> card(s) with coins (${me.coins}) <button ${mx<=0?'disabled':''} onclick="buyMany()">Buy</button></span>`; })()}
    ${btn('Sacrifice an ability for a card', `setPicker('sacA')`, !lowEther(G,ME), `needs a card at ${CFG.lowEther} ether or less`)}
    ${btn('Sacrifice a minor card for a card', `setPicker('sacM')`, !lowEther(G,ME)||!me.hand.length, `needs low ether and a minor card`)}
    ${btn(`Blood Draw (-${CFG.bdCost} health)`, `pull('blood')`, !lowEther(G,ME)||me.hand.length>0||sacCount(G,ME,'A')<CFG.bdSac||sacCount(G,ME,'S')<CFG.bdSac, `needs low ether, empty hand, ${CFG.bdSac}+ attack and ${CFG.bdSac}+ support abilities sacrificed (you: ${sacCount(G,ME,'A')}/${sacCount(G,ME,'S')})`)}</div>`;
@@ -1289,7 +1312,7 @@ function note(r, at) { ui.gotMsg = ''; ui.msg = r && !r.ok ? r.msg : ''; ui.msgA
 const mkey = m => STACKED.includes(m.type) ? 'mt'+m.type : 'mu'+m.uid;
 const warnAt = k => ui.msg && ui.msgAt===k ? `<div class="warn">${esc(ui.msg)}</div>` : '';
 function fill(f) { setFill(G,f); if (ui.buyLeft>0) return buyStep(); render(); }
-function buyMany() { const n = Math.max(1, Math.min(Math.floor(+ui.buyN)||1, G.sides[ME].coins, G.deck.length-G.deckPos)); ui.buyLeft = n; ui.buyGot = []; buyStep(); }
+function buyMany() { const n = Math.max(1, Math.min(Math.floor(+ui.buyN)||1, G.sides[ME].coins, deckAvail(G))); ui.buyLeft = n; ui.buyGot = []; buyStep(); }
 function buyStep() { const snap = snapMajors(); while (ui.buyLeft>0) { const r = doPull(G,ME,'buy'); if (!r.ok) { note(r,'act'); ui.buyLeft = 0; break; } ui.buyLeft--; ui.buyGot.push(r.card.name); ui.newUids.add(r.card.uid); if (G.pending) break; }
   ui.msg = ui.msg && ui.msgAt==='act' ? ui.msg : ''; ui.gotMsg = ui.buyGot.length ? 'You received: ' + ui.buyGot.join(', ') : ''; ui.gotAt = 'act'; minorFx(snap); }
 function pull(how) { const snap = snapMajors(), r = doPull(G,ME,how); note(r, 'act'); got(r); minorFx(snap); }
@@ -1636,7 +1659,7 @@ document.addEventListener('pointerdown', e => {
   document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
 });
 
-const NETBUILD='2026-12-24 04:04 UTC';
+const NETBUILD='2026-12-24 06:13 UTC';
 const RELAY_HOST='dsiege-relay.aquaeloi.workers.dev';
 // ===== Online play: two browsers connected directly (WebRTC), codes swapped by hand =====
 // Both browsers run the same game. They start from the same shared seed, and every action one player
