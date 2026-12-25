@@ -373,7 +373,7 @@ function say(G, side, text, kind='', bold='') { const e = {round:G.round, side, 
 function aiv(a) {
   if (a.lv === 'M' || a.nocpu) return -1;
   const hp = a.rule==='AUTO' ? 1 : (HIT[a.rule]||[1,2,3]).length/6;
-  const dmg = hp*(a.n*(CFG.flatOnSix?2.5:3.5) + a.c);
+  const dmg = hp*(a.n*(CFG.flatOnSix?2.5:3.5) + a.c + (CFG.flatOnSix && a.n>0 && a.c===0 ? 1/6 : 0));
   const eff = hp*(4*a.skip + 3*Math.abs(a.hpt) + 2*Math.abs(a.dm) + 1.5*Math.abs(a.ett) + 1.5*Math.abs(a.nxt) + a.heal + a.ethT/2 + a.ethS/2 + a.hpS + a.mx + a.tak + a.sh/2);
   return dmg + eff;
 }
@@ -808,7 +808,8 @@ function resolve(G, s, op, c, a, target, opt={}) {
   const add = (full, short) => { out.push(full); eff.push(short===undefined ? full : short); };
   if (dmgAb) {
     const ldsum = a.sp==='REFL' ? sd.cards.reduce((n,x)=>n+x.lastTaken,0) : 0;
-    let base = a.n*mult + a.c + ldsum;
+    const sixOne = dieAb && CFG.flatOnSix && rv2===6 && a.n>0 && a.c===0 ? 1 : 0;   // no flat bonus: a 6 on the damage die still does 1, so a hit is never an empty 0
+    let base = a.n*mult + a.c + ldsum + sixOne;
     const bonus = c.dmP + c.dmN + c.nx + (op==='attack' ? sd.sword : 0);
     total = Math.max(0, base + bonus); zero = total === 0;
     const targets = a.sp==='BOTH' ? living(G,other(s)) : tc ? [tc] : [];
@@ -1129,7 +1130,7 @@ function minorLibraryHTML() {
 function libraryHTML() {
   return DATA.cards.map((n,i) => `<details><summary><b>#${i} ${esc(n)}</b></summary><div class="cardrow"><div class="art">${artMajor(i)}</div><div class="cbody"><div class="two"><div><h4>Attack</h4><ul>${abilsFor(i,'A').map(a=>`<li><b>${esc(a.name)}</b> (${a.cost} ether)<div class="d">${describe(a)}</div></li>`).join('')}</ul></div><div><h4>Support</h4><ul>${abilsFor(i,'S').map(a=>`<li><b>${esc(a.name)}</b> (${a.cost} ether)<div class="d">${describe(a)}</div></li>`).join('')}</ul></div></div></div></div></details>`).join('');
 }
-const RULES = `<ul><li><b>Goal:</b> bring both of the opponent's Major Arcana cards to 0 health.</li><li>Each Major card starts with ${CFG.hp} health and ${CFG.ether} ether. Ether is paid for every ability whether it works or not.</li><li>You draw 3 Major Arcana, keep 2 (one ATTACK, one SUPPORT) and discard 1. The side whose two kept card numbers add up higher goes first (tie: you).</li><li>On your turn: use any minor-arcana actions you like, then ONE main action: Attack, Support or Pass. Then the turn ends.</li><li>Attack damage: every ability first needs a HIT roll (usually 1–3; a miss does nothing at all). Damage abilities then roll a second die after a hit: damage is (first number × that die) + second number. If the damage die shows a 6, the first number counts as 0 and only the second number is done. Each ability says its own rule.</li><li>If your attack card dies, your support card becomes the attack card and can only use its attack abilities.</li><li><b>Minor arcana:</b> ${CFG.freePulls} free pulls per game; Pentacles give coins to buy cards (bought cards usable next round); Cups must be filled with health or ether when you get them.</li><li><b>Low ether (${CFG.lowEther} or under on a card):</b> you may sacrifice an ability or trade a minor card to pull a card (trades: up to ${CFG.tradeMax} per round). With ${CFG.bdSac}+ attack AND ${CFG.bdSac}+ support abilities sacrificed, an empty minor hand and low ether, you may Blood Draw (lose ${CFG.bdCost} health per card).</li><li>Kings (2) and Queens (4) strike an enemy card at the end of each of your turns automatically. Knights, Pages and creatures can be destroyed by Page of Swords / Knights; Kings, Queens and Knights can also be attacked ("enemy minor card" target) with damaging abilities.</li><li><b>Wands (house rule):</b> each Wand charge you use (max 3 per turn) adds +1 to the hit numbers of your ability rolls for the rest of this turn (e.g. a 1-3 ability then hits on 1-4). This also helps "roll for damage" attacks. A Wand charge also removes curses from your own card or blessings from an enemy card, or you can use it just for the hit bonus. If a roll misses, the Wand bonus is used up.</li><li><b>Bonus pulls</b> give a card you can use the same turn.</li></ul>`;
+const RULES = `<ul><li><b>Goal:</b> bring both of the opponent's Major Arcana cards to 0 health.</li><li>Each Major card starts with ${CFG.hp} health and ${CFG.ether} ether. Ether is paid for every ability whether it works or not.</li><li>You draw 3 Major Arcana, keep 2 (one ATTACK, one SUPPORT) and discard 1. The side whose two kept card numbers add up higher goes first (tie: you).</li><li>On your turn: use any minor-arcana actions you like, then ONE main action: Attack, Support or Pass. Then the turn ends.</li><li>Attack damage: every ability first needs a HIT roll (usually 1–3; a miss does nothing at all). Damage abilities then roll a second die after a hit: damage is (first number × that die) + second number. If the damage die shows a 6, the first number counts as 0 and only the second number is done (if there is no second number, a 6 does 1 damage). Each ability says its own rule.</li><li>If your attack card dies, your support card becomes the attack card and can only use its attack abilities.</li><li><b>Minor arcana:</b> ${CFG.freePulls} free pulls per game; Pentacles give coins to buy cards (bought cards usable next round); Cups must be filled with health or ether when you get them.</li><li><b>Low ether (${CFG.lowEther} or under on a card):</b> you may sacrifice an ability or trade a minor card to pull a card (trades: up to ${CFG.tradeMax} per round). With ${CFG.bdSac}+ attack AND ${CFG.bdSac}+ support abilities sacrificed, an empty minor hand and low ether, you may Blood Draw (lose ${CFG.bdCost} health per card).</li><li>Kings (2) and Queens (4) strike an enemy card at the end of each of your turns automatically. Knights, Pages and creatures can be destroyed by Page of Swords / Knights; Kings, Queens and Knights can also be attacked ("enemy minor card" target) with damaging abilities.</li><li><b>Wands (house rule):</b> each Wand charge you use (max 3 per turn) adds +1 to the hit numbers of your ability rolls for the rest of this turn (e.g. a 1-3 ability then hits on 1-4). This also helps "roll for damage" attacks. A Wand charge also removes curses from your own card or blessings from an enemy card, or you can use it just for the hit bonus. If a roll misses, the Wand bonus is used up.</li><li><b>Bonus pulls</b> give a card you can use the same turn.</li></ul>`;
 
 // ---------- rendering
 function setView() { if (!G) return; if (G.net) { ME = G.net.me; FOE = ME==='you' ? 'cpu' : 'you'; return; } ME = ui.viewAs && G.mode==='2p' ? ui.viewAs : G.mode==='2p' ? (G.phase==='setup' ? (ui.setupWho||'you') : G.phase==='over' ? (G.winner||'you') : G.turn) : 'you'; FOE = ME==='you' ? 'cpu' : 'you'; }
@@ -1710,7 +1711,7 @@ document.addEventListener('pointerdown', e => {
   document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); e.preventDefault();
 });
 
-const NETBUILD='2026-12-24 16:29 UTC';
+const NETBUILD='2026-12-24 23:12 UTC';
 const RELAY_HOST='dsiege-relay.aquaeloi.workers.dev';
 // ===== Online play: two browsers connected directly (WebRTC), codes swapped by hand =====
 // Both browsers run the same game. They start from the same shared seed, and every action one player
